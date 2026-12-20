@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SVG Variants</title>
+  <style>
+    :root { color-scheme: light dark; --gap: 16px; }
+    body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 32px; }
+    h1 { font-size: 1.5rem; margin: 0 0 16px; }
+    form { display: flex; gap: 8px; }
+    input[type=text] { flex: 1; padding: 10px 12px; font: inherit; border: 1px solid #8888; border-radius: 6px; }
+    button { padding: 10px 18px; font: inherit; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    #status { min-height: 1.5em; margin: 12px 0; }
+    #status.error { color: #dc2626; }
+    .usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--gap); margin: 16px 0 8px; }
+    .stat { border: 1px solid #8884; border-radius: 8px; padding: 12px; }
+    .stat .label { font-size: .8rem; opacity: .7; }
+    .stat .value { font-size: 1.2rem; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .pricing { font-size: .8rem; opacity: .7; margin: 0 0 24px; }
+    .results { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--gap); }
+    .card { border: 1px solid #8884; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .card img { width: 100%; aspect-ratio: 1; background: #fff; border-radius: 4px; }
+    .card a { align-self: flex-start; }
+    .refusal { border: 1px solid #dc2626; border-radius: 8px; padding: 12px 16px; margin: 12px 0; background: #dc26261a; }
+    .refusal h2 { font-size: 1rem; margin: 0 0 6px; color: #dc2626; }
+    .refusal p { margin: 4px 0; }
+    .refusal .meta { font-size: .85rem; opacity: .8; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>SVG Variants</h1>
+
+  <form id="form">
+    <input id="concept" type="text" placeholder="e.g. lighthouse" maxlength="200" required autofocus>
+    <button id="submit" type="submit">Generate</button>
+  </form>
+
+  <div id="status"></div>
+
+  <section id="refusal" class="refusal hidden" role="alert">
+    <h2 id="refusal-title">Request declined by Claude</h2>
+    <p id="refusal-message" style="white-space: pre-wrap"></p>
+    <p id="refusal-category" class="meta"></p>
+    <p id="refusal-explanation" class="meta"></p>
+  </section>
+
+  <section id="usage" class="usage hidden">
+    <div class="stat"><div class="label">Requests</div><div class="value" id="u-requests"></div></div>
+    <div class="stat"><div class="label">Input tokens</div><div class="value" id="u-input"></div></div>
+    <div class="stat"><div class="label">Output tokens</div><div class="value" id="u-output"></div></div>
+    <div class="stat"><div class="label">Total tokens</div><div class="value" id="u-total"></div></div>
+    <div class="stat"><div class="label">Cost (USD)</div><div class="value" id="u-cost"></div></div>
+  </section>
+  <p id="pricing" class="pricing hidden">Claude Haiku 5.5 pricing: $0.10 per million input tokens, $0.50 per million output tokens.</p>
+
+  <section id="results" class="results"></section>
+
+  <script>
+    const form = document.getElementById('form');
+    const conceptInput = document.getElementById('concept');
+    const submitButton = document.getElementById('submit');
+    const statusEl = document.getElementById('status');
+    const usageEl = document.getElementById('usage');
+    const pricingEl = document.getElementById('pricing');
+    const resultsEl = document.getElementById('results');
+    const refusalEl = document.getElementById('refusal');
+    const numberFormat = new Intl.NumberFormat('en-US');
+
+    let objectUrls = [];
+
+    function setStatus(text, isError = false) {
+      statusEl.textContent = text;
+      statusEl.classList.toggle('error', isError);
+    }
+
+    function showRefusal(detail) {
+      document.getElementById('refusal-title').textContent = detail.heading || 'Request declined by Claude';
+      document.getElementById('refusal-message').textContent = detail.message || '';
+      document.getElementById('refusal-category').textContent = detail.category
+        ? `Category: ${detail.category}`
+        : '';
+      document.getElementById('refusal-explanation').textContent = detail.explanation
+        ? `Explanation: ${detail.explanation}`
+        : '';
+      refusalEl.classList.remove('hidden');
+    }
+
+    function renderUsage(usage) {
+      document.getElementById('u-requests').textContent = numberFormat.format(usage.requests);
+      document.getElementById('u-input').textContent = numberFormat.format(usage.input_tokens);
+      document.getElementById('u-output').textContent = numberFormat.format(usage.output_tokens);
+      document.getElementById('u-total').textContent = numberFormat.format(usage.total_tokens);
+      document.getElementById('u-cost').textContent = `$${usage.cost_usd.toFixed(6)}`;
+      usageEl.classList.remove('hidden');
+      pricingEl.classList.remove('hidden');
+    }
+
+    function renderVariants(svgs, files) {
+      // Free the blob URLs from the previous run.
+      objectUrls.forEach(URL.revokeObjectURL);
+      objectUrls = [];
+      resultsEl.replaceChildren();
+
+      svgs.forEach((svg, index) => {
+        // Blob URLs render the SVG as an image, so its markup never runs in this page.
+        const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+        objectUrls.push(url);
+
+        const card = document.createElement('div');
+        card.className = 'card';
+
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = `Variant ${index + 1}`;
+
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = files[index] || `variant_${index + 1}.svg`;
+        link.textContent = 'Download SVG';
+
+        card.append(img, link);
+        resultsEl.append(card);
+      });
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const concept = conceptInput.value.trim();
+      if (!concept) return;
+
+      submitButton.disabled = true;
+      usageEl.classList.add('hidden');
+      pricingEl.classList.add('hidden');
+      refusalEl.classList.add('hidden');
+      resultsEl.replaceChildren();
+      setStatus('Asking Haiku 5.5...');
+
+      try {
+        const response = await fetch('/api/variants', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ concept }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          if (data.detail && (data.detail.type === 'refusal' || data.detail.type === 'no_svg')) {
+            // These replies are billed for the tokens used, so show the usage too.
+            if (data.detail.usage) renderUsage(data.detail.usage);
+            showRefusal(data.detail);
+            setStatus(
+              data.detail.type === 'refusal'
+                ? 'Claude declined this concept. See the details above.'
+                : 'Claude did not return SVGs. See its reply above.',
+              true,
+            );
+            return;
+          }
+          const detail = typeof data.detail === 'string' ? data.detail : 'The request was rejected. Check the concept.';
+          throw new Error(detail);
+        }
+
+        renderUsage(data.usage);
+        renderVariants(data.variants, data.files);
+        setStatus(`Done. Saved to output/: ${data.files.join(', ')}`);
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
